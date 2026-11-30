@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.admin.decorators import register
-from .models import Post, Category, Location
+from .models import Post, Category, Location, Comment
 
 
 @register(Post)
@@ -67,4 +67,23 @@ class LocationAdmin(admin.ModelAdmin):
     list_filter = (
         'is_published',
         'created_at',
+    )
+
+
+@register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = (
+        'text',
+        'author',
+        'post',
+        'created_at',
+    )
+    search_fields = (
+        'text',
+        'author__username',
+        'post__title',
+    )
+    list_filter = (
+        'created_at',
+        'author',
     )

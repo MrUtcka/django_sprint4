@@ -1,7 +1,6 @@
 from django.shortcuts import get_object_or_404, redirect
 from .models import Post, Category, Comment
 from .forms import PostForm, CommentForm, UserEditForm
-from django.utils import timezone
 from django.views.generic import (
     DetailView,
     ListView,
@@ -13,9 +12,13 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.core.paginator import Paginator
 from django.urls import reverse_lazy
-from django.db.models import Count, Q
 
 User = get_user_model()
+
+
+def get_page_obj(queryset, page_number, per_page):
+    """Возвращает объект страницы пагинации."""
+    return Paginator(queryset, per_page).get_page(page_number)
 
 
 class PostListView(ListView):
@@ -26,13 +29,9 @@ class PostListView(ListView):
     def get_queryset(self):
         return (
             Post.objects
+            .published()
             .select_related('location', 'author', 'category')
-            .filter(
-                pub_date__lte=timezone.now(),
-                is_published=True,
-                category__is_published=True
-            )
-            .annotate(comment_count=Count('comments'))
+            .with_comment_count()
             .order_by('-pub_date')
         )
 
@@ -40,32 +39,20 @@ class PostListView(ListView):
 class PostDetailView(DetailView):
     template_name = 'blog/detail.html'
     context_object_name = 'post'
+    pk_url_kwarg = 'post_id'
 
     def get_queryset(self):
-        queryset = Post.objects.select_related('location',
-                                               'author',
-                                               'category')
-
         if self.request.user.is_authenticated:
-            return (
-                queryset
-                .filter(
-                    Q(pub_date__lte=timezone.now())
-                    & Q(is_published=True)
-                    & Q(category__is_published=True)
-                    | Q(author=self.request.user)
-                )
-                .annotate(comment_count=Count('comments'))
+            posts = (
+                Post.objects.published()
+                | Post.objects.filter(author=self.request.user)
             )
-
+        else:
+            posts = Post.objects.published()
         return (
-            queryset
-            .filter(
-                pub_date__lte=timezone.now(),
-                is_published=True,
-                category__is_published=True
-            )
-            .annotate(comment_count=Count('comments'))
+            posts
+            .select_related('location', 'author', 'category')
+            .with_comment_count()
         )
 
     def get_context_data(self, **kwargs):
@@ -87,13 +74,10 @@ class CategoryPostsView(ListView):
         )
         return (
             Post.objects
+            .published()
             .select_related('location', 'author', 'category')
-            .filter(
-                pub_date__lte=timezone.now(),
-                is_published=True,
-                category=category
-            )
-            .annotate(comment_count=Count('comments'))
+            .filter(category=category)
+            .with_comment_count()
             .order_by('-pub_date')
         )
 
@@ -120,25 +104,18 @@ class ProfileDetailView(DetailView):
         if self.request.user == self.object:
             posts = Post.objects.filter(author=self.object)
         else:
-            posts = Post.objects.filter(
-                author=self.object,
-                pub_date__lte=timezone.now(),
-                is_published=True,
-                category__is_published=True
-            )
+            posts = Post.objects.published().filter(author=self.object)
 
         posts = (
             posts
             .select_related('location', 'author', 'category')
-            .annotate(comment_count=Count('comments'))
+            .with_comment_count()
             .order_by('-pub_date')
         )
 
-        paginator = Paginator(posts, self.paginate_by)
-        page_number = self.request.GET.get('page')
-        page_obj = paginator.get_page(page_number)
-
-        context['page_obj'] = page_obj
+        context['page_obj'] = get_page_obj(
+            posts, self.request.GET.get('page'), self.paginate_by
+        )
 
         return context
 
@@ -168,7 +145,7 @@ class PostUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
         return self.request.user == post.author
 
     def handle_no_permission(self):
-        return redirect('blog:post_detail', pk=self.kwargs['post_id'])
+        return redirect('blog:post_detail', post_id=self.kwargs['post_id'])
 
 
 class PostDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
@@ -186,7 +163,7 @@ class PostDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
         return self.request.user == post.author
 
     def handle_no_permission(self):
-        return redirect('blog:post_detail', pk=self.kwargs['post_id'])
+        return redirect('blog:post_detail', post_id=self.kwargs['post_id'])
 
     def get_success_url(self):
         return reverse_lazy('blog:profile',
@@ -219,7 +196,7 @@ class CommentUpdateView(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
         return self.request.user == comment.author
 
     def handle_no_permission(self):
-        return redirect('blog:post_detail', pk=self.kwargs['post_id'])
+        return redirect('blog:post_detail', post_id=self.kwargs['post_id'])
 
     def get_success_url(self):
         return self.object.post.get_absolute_url()
@@ -235,7 +212,7 @@ class CommentDeleteView(LoginRequiredMixin, UserPassesTestMixin, DeleteView):
         return self.request.user == comment.author
 
     def handle_no_permission(self):
-        return redirect('blog:post_detail', pk=self.kwargs['post_id'])
+        return redirect('blog:post_detail', post_id=self.kwargs['post_id'])
 
     def get_success_url(self):
         return self.object.post.get_absolute_url()

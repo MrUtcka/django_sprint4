@@ -1,6 +1,8 @@
 from django.db import models
+from django.db.models import Count
 from django.contrib.auth import get_user_model
 from django.urls import reverse_lazy
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -42,6 +44,24 @@ class Location(BaseModel):
         verbose_name_plural = 'Местоположения'
 
 
+class PostQuerySet(models.QuerySet):
+    """Набор запросов для модели Post."""
+
+    def published(self):
+        return self.filter(
+            pub_date__lte=timezone.now(),
+            is_published=True,
+            category__is_published=True,
+        )
+
+    def with_comment_count(self):
+        return self.annotate(comment_count=Count('comments'))
+
+
+class PostManager(models.Manager.from_queryset(PostQuerySet)):
+    """Менеджер модели Post."""
+
+
 class Post(BaseModel):
     title = models.CharField('Заголовок', max_length=256)
     text = models.TextField('Текст')
@@ -67,8 +87,10 @@ class Post(BaseModel):
                               upload_to='posts_images',
                               blank=True)
 
+    objects = PostManager()
+
     def get_absolute_url(self):
-        return reverse_lazy('blog:post_detail', kwargs={'pk': self.pk})
+        return reverse_lazy('blog:post_detail', kwargs={'post_id': self.pk})
 
     class Meta:
         verbose_name = 'публикация'
